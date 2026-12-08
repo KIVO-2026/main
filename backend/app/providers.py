@@ -58,12 +58,13 @@ def parse_verbose_json(data: dict) -> dict:
 
 def transcribe_chunk(path, language: str | None = None, prompt: str | None = None) -> dict:
     s = get_settings()
-    data = [("model", s.stt_model), ("response_format", "verbose_json"), ("temperature", "0"),
-            ("timestamp_granularities[]", "word"), ("timestamp_granularities[]", "segment")]
+    # httpx ต้องการ data เป็น dict (ค่าที่ส่งซ้ำหลายครั้งให้ใส่เป็น list)
+    data = {"model": s.stt_model, "response_format": "verbose_json", "temperature": "0",
+            "timestamp_granularities[]": ["word", "segment"]}
     if language:
-        data.append(("language", language))
+        data["language"] = language
     if prompt:
-        data.append(("prompt", prompt[:400]))
+        data["prompt"] = prompt[:400]
     try:
         with open(path, "rb") as f:
             r = httpx.post(f"{s.groq_base_url}/audio/transcriptions", headers=_headers(),

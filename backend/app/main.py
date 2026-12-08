@@ -9,7 +9,7 @@ from urllib.parse import quote
 
 from fastapi import Depends, FastAPI, File, Form, HTTPException, Query, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import Response
+from fastapi.responses import JSONResponse, Response
 from pydantic import BaseModel, Field
 from sqlalchemy import or_, select
 from sqlalchemy.orm import defer
@@ -149,6 +149,19 @@ async def lifespan(app: FastAPI):
 
 
 app = FastAPI(title="KIVO API", lifespan=lifespan)
+
+
+# จับ error ที่ไม่คาดคิดให้ตอบ 500 แบบมี CORS header (ไม่งั้นเบราว์เซอร์จะเห็นเป็น "เชื่อมต่อไม่ได้")
+# ต้องประกาศก่อน CORSMiddleware เพื่อให้อยู่ "ข้างใน" CORS
+@app.middleware("http")
+async def catch_errors(request, call_next):
+    try:
+        return await call_next(request)
+    except Exception:
+        logging.getLogger("api").exception("unhandled error on %s %s", request.method, request.url.path)
+        return JSONResponse({"detail": "เซิร์ฟเวอร์ขัดข้อง"}, status_code=500)
+
+
 app.add_middleware(CORSMiddleware, allow_origins=get_settings().cors_list, allow_methods=["*"],
                    allow_headers=["Authorization", "Content-Type"])
 logging.basicConfig(level=logging.INFO)

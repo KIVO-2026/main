@@ -3,7 +3,7 @@ from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
 class Settings(BaseSettings):
-    model_config = SettingsConfigDict(env_file=".env", extra="ignore")
+    model_config = SettingsConfigDict(env_file=".env", extra="ignore", str_strip_whitespace=True)  # กันช่องว่าง/ขึ้นบรรทัดที่ติดมาตอนวางค่า
 
     secret_key: str = ""               # สุ่มยาว ๆ ใช้เซ็น token ล็อกอิน (Render สร้างให้อัตโนมัติ)
     token_hours: int = 72               # อยู่ในระบบได้นานกี่ชั่วโมงก่อนต้องล็อกอินใหม่
