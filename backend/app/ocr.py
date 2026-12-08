@@ -166,7 +166,7 @@ SYSTEM = (
 )
 
 
-def _batches(items: list[dict], limit: int = 5000):
+def _batches(items: list[dict], limit: int = 2000):  # ก้อนเล็ก: ภาษาไทยกินโทเคนเยอะ โควตาฟรีต่อนาทีมีจำกัด
     cur, size = [], 0
     for i, it in enumerate(items):
         ln = f"[{i}] {it['text']}"
@@ -195,17 +195,21 @@ def proofread(items: list[dict], llm: LLM | None, glossary: list[str] | None = N
         user = (f"รายการคำที่สะกดถูกต้องของแคมเปญ (ใช้อ้างอิง): {gl}\n\n" if gl else "") + \
             "ข้อความบนวิดีโอ:\n" + "\n".join(ln for _, ln in batch)
         data = None
-        for attempt in range(2):
+        for attempt in range(4):
             try:
                 raw = llm(SYSTEM, user)
                 m = re.search(r"\{.*\}", raw, re.S)
                 data = json.loads(m.group(0)) if m else None
+                if data is None:
+                    log.warning("proofread batch %d: AI ตอบไม่เป็น JSON: %r", bi, raw[:300])
                 break
             except ProviderError as e:
-                if not e.retryable or attempt:
+                log.warning("proofread batch %d attempt %d: %s", bi, attempt + 1, e.message)
+                if not e.retryable or attempt == 3:
                     break
-                time.sleep(min(e.retry_after or 10, 30))
+                time.sleep(min(e.retry_after or 15 * (attempt + 1), 60))
             except Exception:
+                log.exception("proofread batch %d: อ่านผลจาก AI ไม่ได้", bi)
                 break
         if data is None:
             failed += len(batch)

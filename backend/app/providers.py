@@ -1,8 +1,12 @@
 """เชื่อมต่อ Groq: ถอดเสียง (Whisper) และ LLM สำหรับวิเคราะห์ความหมาย
 สลับผู้ให้บริการได้โดยแก้ที่ไฟล์นี้ (อินเทอร์เฟซ: transcribe_chunk / llm_complete)"""
+import logging
+
 import httpx
 
 from .config import get_settings
+
+log = logging.getLogger("providers")
 
 
 class ProviderError(Exception):
@@ -94,11 +98,17 @@ def transcribe_chunk(path, language: str | None = None, prompt: str | None = Non
 
 def llm_complete(system: str, user: str) -> str:
     s = get_settings()
+    body = {"model": s.llm_model, "temperature": 0,
+            # ทุกจุดที่เรียกใช้ขอผลเป็น JSON (prompt มีคำว่า JSON ตามที่โหมดนี้กำหนด)
+            "response_format": {"type": "json_object"},
+            "messages": [{"role": "system", "content": system}, {"role": "user", "content": user}]}
+    if s.llm_model.startswith("openai/gpt-oss"):
+        body["reasoning_effort"] = "low"   # ลดโทเคนที่ใช้คิด ประหยัดโควตาฟรี
     try:
-        r = httpx.post(f"{s.groq_base_url}/chat/completions", headers=_headers(), timeout=120, json={
-            "model": s.llm_model, "temperature": 0,
-            "messages": [{"role": "system", "content": system}, {"role": "user", "content": user}]})
+        r = httpx.post(f"{s.groq_base_url}/chat/completions", headers=_headers(), timeout=120, json=body)
     except httpx.HTTPError:
         raise ProviderError("เชื่อมต่อ AI ไม่สำเร็จ", True)
+    if r.status_code >= 400:
+        log.warning("LLM error %s (model %s): %s", r.status_code, s.llm_model, r.text[:500])
     _check(r)
-    return r.json()["choices"][0]["message"]["content"]
+    return r.json()["choices"][0]["message"]["content"] or ""

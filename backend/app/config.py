@@ -11,7 +11,7 @@ class Settings(BaseSettings):
     database_url: str = "sqlite:///./local.db"
     groq_api_key: str = ""
     stt_model: str = "whisper-large-v3-turbo"
-    llm_model: str = "llama-3.3-70b-versatile"
+    llm_model: str = "openai/gpt-oss-120b"
     groq_base_url: str = "https://api.groq.com/openai/v1"
     cors_origins: str = "http://localhost:5500,http://127.0.0.1:5500"
     max_upload_mb: int = 200
