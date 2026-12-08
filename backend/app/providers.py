@@ -1,0 +1,86 @@
+"""เชื่อมต่อ Groq: ถอดเสียง (Whisper) และ LLM สำหรับวิเคราะห์ความหมาย
+สลับผู้ให้บริการได้โดยแก้ที่ไฟล์นี้ (อินเทอร์เฟซ: transcribe_chunk / llm_complete)"""
+import httpx
+
+from .config import get_settings
+
+
+class ProviderError(Exception):
+    def __init__(self, message: str, retryable: bool = False, retry_after: float | None = None):
+        super().__init__(message)
+        self.message = message
+        self.retryable = retryable
+        self.retry_after = retry_after
+
+
+def _headers() -> dict:
+    key = get_settings().groq_api_key
+    if not key:
+        raise ProviderError("ยังไม่ได้ตั้งค่า GROQ_API_KEY บนเซิร์ฟเวอร์")
+    return {"Authorization": f"Bearer {key}"}
+
+
+def _check(r: httpx.Response):
+    if r.status_code == 200:
+        return
+    ra = r.headers.get("retry-after")
+    retry_after = float(ra) if ra and ra.replace(".", "", 1).isdigit() else None
+    if r.status_code == 429:
+        raise ProviderError("โควตาถอดเสียงฟรีเต็มชั่วคราว ระบบจะลองใหม่อัตโนมัติ", True, retry_after)
+    if r.status_code in (401, 403):
+        raise ProviderError("API Key ของ Groq ไม่ถูกต้องหรือไม่มีสิทธิ์")
+    if r.status_code >= 500:
+        raise ProviderError("บริการถอดเสียงขัดข้องชั่วคราว", True)
+    raise ProviderError(f"บริการ AI ตอบกลับผิดพลาด ({r.status_code}): {r.text[:200]}")
+
+
+def parse_verbose_json(data: dict) -> dict:
+    """แปลงผลลัพธ์ verbose_json ของ Whisper เป็นโครงสร้างของระบบ"""
+    words = data.get("words") or []
+    segs = []
+    for s in data.get("segments") or []:
+        text = (s.get("text") or "").strip()
+        if not text:
+            continue
+        lp, ns, cr = s.get("avg_logprob"), s.get("no_speech_prob"), s.get("compression_ratio")
+        low = bool((lp is not None and lp < -1.0) or (ns is not None and ns > 0.6)
+                   or (cr is not None and cr > 2.4))
+        segs.append({"start": float(s["start"]), "end": float(s["end"]), "text": text,
+                     "low_confidence": low, "avg_logprob": lp, "no_speech_prob": ns, "words": []})
+    for w in words:
+        ws = float(w.get("start", 0))
+        for sg in segs:
+            if sg["start"] - 0.05 <= ws < sg["end"] + 0.05:
+                sg["words"].append({"word": w.get("word", ""), "start": ws, "end": float(w.get("end", ws))})
+                break
+    return {"language": data.get("language"), "segments": segs}
+
+
+def transcribe_chunk(path, language: str | None = None, prompt: str | None = None) -> dict:
+    s = get_settings()
+    data = [("model", s.stt_model), ("response_format", "verbose_json"), ("temperature", "0"),
+            ("timestamp_granularities[]", "word"), ("timestamp_granularities[]", "segment")]
+    if language:
+        data.append(("language", language))
+    if prompt:
+        data.append(("prompt", prompt[:400]))
+    try:
+        with open(path, "rb") as f:
+            r = httpx.post(f"{s.groq_base_url}/audio/transcriptions", headers=_headers(),
+                           data=data, files={"file": (path.name, f, "audio/mpeg")}, timeout=300)
+    except httpx.HTTPError:
+        raise ProviderError("เชื่อมต่อบริการถอดเสียงไม่สำเร็จ", True)
+    _check(r)
+    return parse_verbose_json(r.json())
+
+
+def llm_complete(system: str, user: str) -> str:
+    s = get_settings()
+    try:
+        r = httpx.post(f"{s.groq_base_url}/chat/completions", headers=_headers(), timeout=120, json={
+            "model": s.llm_model, "temperature": 0,
+            "messages": [{"role": "system", "content": system}, {"role": "user", "content": user}]})
+    except httpx.HTTPError:
+        raise ProviderError("เชื่อมต่อ AI ไม่สำเร็จ", True)
+    _check(r)
+    return r.json()["choices"][0]["message"]["content"]
