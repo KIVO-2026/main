@@ -34,19 +34,36 @@ def _check(r: httpx.Response):
     raise ProviderError(f"บริการ AI ตอบกลับผิดพลาด ({r.status_code}): {r.text[:200]}")
 
 
+def is_low_confidence(lp, ns, cr, language=None) -> bool:
+    """ช่วงไหนควรติดป้าย "ไม่มั่นใจ/ฟังไม่ชัด"
+    - avg_logprob ต่ำกว่า -1.0  = โมเดลไม่มั่นใจคำที่ถอด
+    - no_speech_prob สูง นับเฉพาะเมื่อ avg_logprob ต่ำด้วย (แบบเดียวกับที่ Whisper ใช้ตัดช่วงเงียบ)
+    - compression_ratio สูง = ข้อความวนซ้ำ (อาการถอดมั่ว) แต่ภาษาไทยมีค่านี้สูงโดยธรรมชาติ
+      จึงใช้เกณฑ์ 3.5 สำหรับไทย และ 2.4 สำหรับภาษาอื่น"""
+    thai = str(language or "").lower() in ("thai", "th")
+    if lp is not None and lp < -1.0:
+        return True
+    if ns is not None and ns > 0.6 and (lp is None or lp < -0.6):
+        return True
+    if cr is not None and cr > (3.5 if thai else 2.4):
+        return True
+    return False
+
+
 def parse_verbose_json(data: dict) -> dict:
     """แปลงผลลัพธ์ verbose_json ของ Whisper เป็นโครงสร้างของระบบ"""
+    # (ดูเกณฑ์ความมั่นใจที่ is_low_confidence)
     words = data.get("words") or []
+    language = data.get("language")
     segs = []
     for s in data.get("segments") or []:
         text = (s.get("text") or "").strip()
         if not text:
             continue
         lp, ns, cr = s.get("avg_logprob"), s.get("no_speech_prob"), s.get("compression_ratio")
-        low = bool((lp is not None and lp < -1.0) or (ns is not None and ns > 0.6)
-                   or (cr is not None and cr > 2.4))
         segs.append({"start": float(s["start"]), "end": float(s["end"]), "text": text,
-                     "low_confidence": low, "avg_logprob": lp, "no_speech_prob": ns, "words": []})
+                     "low_confidence": is_low_confidence(lp, ns, cr, language),
+                     "avg_logprob": lp, "no_speech_prob": ns, "compression_ratio": cr, "words": []})
     for w in words:
         ws = float(w.get("start", 0))
         for sg in segs:

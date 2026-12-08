@@ -48,6 +48,14 @@ def run_analysis(video_id: str, retry_proofread: bool = True):
         v = db.get(Video, video_id)
         segs, kws, rules = v.transcript or [], list(v.keywords or []), list(v.rules or [])
         ocr_res = dict(v.ocr_results) if v.ocr_results else None
+        language = v.detected_language
+    # คำนวณป้าย "ไม่มั่นใจ" ใหม่ตามเกณฑ์ปัจจุบัน (ไม่ต้องถอดเสียงซ้ำ)
+    relabeled = False
+    for sg in segs:
+        low = providers.is_low_confidence(sg.get("avg_logprob"), sg.get("no_speech_prob"),
+                                          sg.get("compression_ratio"), language)
+        if sg.get("low_confidence") != low:
+            sg["low_confidence"], relabeled = low, True
     llm = _llm()
     kres = analyze_keywords(segs, kws)
     cres = evaluate_rules(segs, rules, llm)
@@ -59,6 +67,8 @@ def run_analysis(video_id: str, retry_proofread: bool = True):
         ocr_res["notes"] = [n for n in ocr_res.get("notes", []) if not n.startswith("ตรวจคำผิดไม่ครบ")
                             and not n.startswith("ยังไม่ได้เชื่อมต่อ AI")] + notes
         extra["ocr_results"] = ocr_res
+    if relabeled:
+        extra["transcript"] = [dict(sg) for sg in segs]
     _update(video_id, keyword_results=kres, compliance_results=cres, **extra)
 
 

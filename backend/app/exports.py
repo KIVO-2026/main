@@ -13,6 +13,23 @@ KW_HEADER = ["ชื่อ KOL", "แคมเปญ", "ชื่อคลิป
 PR_HEADER = ["ชื่อ KOL", "แคมเปญ", "ชื่อคลิป", "เวลาเริ่ม", "เวลาสิ้นสุด", "ข้อความบนวิดีโอ (OCR)", "คำที่น่าจะผิด",
              "คำที่ควรเป็น", "เหตุผล", "OCR ไม่มั่นใจ"]
 CP_HEADER = ["ชื่อ KOL", "แคมเปญ", "ชื่อคลิป", "เงื่อนไข", "ผลตรวจ", "หมายเหตุ", "ให้ AI วิเคราะห์", "Timestamp", "ประโยคอ้างอิง"]
+TR_HEADER = ["ชื่อ KOL", "แคมเปญ", "ชื่อคลิป", "เวลาเริ่ม", "เวลาสิ้นสุด", "ข้อความ", "ไม่มั่นใจ/ฟังไม่ชัด",
+             "avg_logprob (ยิ่งใกล้ 0 ยิ่งมั่นใจ)", "no_speech_prob (โอกาสเป็นช่วงเงียบ)", "compression_ratio (สูง = ข้อความวนซ้ำ)"]
+
+
+def _num(x):
+    return round(x, 3) if isinstance(x, (int, float)) else ""
+
+
+def transcript_rows(videos) -> list[list]:
+    rows = []
+    for v in videos:
+        base = [v.kol_name, v.campaign_name, v.clip_title]
+        for s in v.transcript or []:
+            rows.append(base + [fmt_ts(s["start"]), fmt_ts(s["end"]), s["text"],
+                                "ใช่" if s.get("low_confidence") else "",
+                                _num(s.get("avg_logprob")), _num(s.get("no_speech_prob")), _num(s.get("compression_ratio"))])
+    return rows
 
 
 def safe(v):
@@ -79,7 +96,8 @@ def to_xlsx(videos) -> bytes:
     fill = PatternFill("solid", fgColor="1F3A5F")
     for title, header, rows in (("Keyword", KW_HEADER, keyword_rows(videos)),
                                 ("Compliance", CP_HEADER, compliance_rows(videos)),
-                                ("Proof Read", PR_HEADER, proofread_rows(videos))):
+                                ("Proof Read", PR_HEADER, proofread_rows(videos)),
+                                ("Transcript", TR_HEADER, transcript_rows(videos))):
         ws = wb.active if title == "Keyword" else wb.create_sheet(title)
         ws.title = title
         ws.append(header)
