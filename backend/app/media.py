@@ -151,6 +151,18 @@ def _social_error(platform: str, msg: str) -> MediaError:
     return MediaError(f"ดึงคลิปจาก {platform} ไม่สำเร็จ." + tail)
 
 
+YT_COOKIE_SECRET = Path("/etc/secrets/youtube-cookies.txt")
+
+
+def _youtube_cookie_copy(work: Path) -> Path | None:
+    """Render เก็บ Secret File แบบอ่านอย่างเดียว แต่ yt-dlp ต้องเขียน cookies กลับ จึงคัดลอกไปไฟล์ชั่วคราว"""
+    if not YT_COOKIE_SECRET.is_file():
+        return None
+    dst = work / "cookies-yt.txt"
+    shutil.copyfile(YT_COOKIE_SECRET, dst)
+    return dst
+
+
 def download_social(url: str, dest: Path, max_bytes: int) -> None:
     """ดาวน์โหลดคลิปสาธารณะด้วย yt-dlp (ไม่ล็อกอินบัญชีใด ๆ)
     บางแพลตฟอร์มบล็อกเซิร์ฟเวอร์คลาวด์ จึงต้องแจ้งผู้ใช้ให้อัปโหลดเองเมื่อดึงไม่ได้"""
@@ -175,12 +187,37 @@ def download_social(url: str, dest: Path, max_bytes: int) -> None:
         "cachedir": False,
         "noprogress": True,
     }
-    try:
-        with yt_dlp.YoutubeDL(opts) as ydl:
-            ydl.extract_info(url.strip(), download=True)
-    except Exception as e:  # yt_dlp.utils.DownloadError และอื่น ๆ
-        log.warning("yt-dlp failed for %s: %s", platform, str(e)[:500])
-        raise _social_error(platform, str(e))
+    attempts = [dict(opts)]
+    if platform == "YouTube":
+        # (1) ไม่ใช้บัญชี: ลองเข้าแบบไคลเอนต์อื่น (ทีวี/มือถือ/Safari) บางแบบอาจไม่ถูกขอให้ล็อกอิน
+        for clients in (["tv_simply"], ["mweb"], ["web_safari"], ["android_vr"]):
+            attempts.append({**opts, "extractor_args": {"youtube": {"player_client": clients}}})
+        # (2) ไม่บังคับ: cookies จากบัญชี Google สำรองที่ผู้ดูแลเลือกเพิ่มเองเป็น Secret File ใน Render
+        ck = _youtube_cookie_copy(dest.parent)
+        if ck:
+            attempts.append({**opts, "cookiefile": str(ck)})
+    last_err = ""
+    for i, o in enumerate(attempts):
+        try:
+            with yt_dlp.YoutubeDL(o) as ydl:
+                ydl.extract_info(url.strip(), download=True)
+            if i:
+                log.info("yt-dlp %s succeeded on attempt %d (%s)", platform, i + 1,
+                         "cookies" if "cookiefile" in o else o.get("extractor_args"))
+            last_err = ""
+            break
+        except Exception as e:  # yt_dlp.utils.DownloadError และอื่น ๆ
+            last_err = str(e)
+            log.warning("yt-dlp failed for %s (attempt %d/%d): %s", platform, i + 1, len(attempts), last_err[:400])
+            for f in dest.parent.glob("social.*"):
+                f.unlink(missing_ok=True)
+            m = last_err.lower()
+            if any(k in m for k in ("private", "removed", "does not exist", "unsupported url")):
+                break  # ลองแบบอื่นก็ไม่ช่วย
+    for f in dest.parent.glob("cookies-*.txt"):
+        f.unlink(missing_ok=True)
+    if last_err:
+        raise _social_error(platform, last_err)
     files = [f for f in dest.parent.glob("social.*") if not f.name.endswith((".part", ".ytdl"))]
     if not files:
         raise MediaError(f"ไฟล์จาก {platform} ใหญ่เกินกำหนด ({max_bytes // 1024 // 1024} MB) หรือดาวน์โหลดไม่สำเร็จ")
