@@ -93,6 +93,17 @@ def run_proofread(video_id: str, src: Path, work: Path, duration: float, kws: li
     _update(video_id, ocr_results={"items": items, "notes": notes})
 
 
+def _fetch_source(video_id: str, source_type: str, source_url: str, dest: Path):
+    s = get_settings()
+    _update(video_id, stage="downloading", progress=5)
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    max_bytes = s.max_upload_mb * 1024 * 1024
+    if source_type == "drive":
+        media.download_drive(media.parse_drive_url(source_url), dest, max_bytes)
+    else:
+        media.download_social(source_url, dest, max_bytes)
+
+
 def process_video(video_id: str):
     s = get_settings()
     with get_session() as db:
@@ -106,6 +117,8 @@ def process_video(video_id: str):
     try:
         if has_transcript:  # ใช้ผลถอดเสียงเดิม (ไม่ประมวลผลซ้ำ)
             src = source_file(video_id)
+            if need_ocr and not src.exists() and source_type in ("drive", "social"):
+                _fetch_source(video_id, source_type, source_url, src)  # ดึงใหม่เพื่ออ่านข้อความบนวิดีโอ
             if need_ocr and src.exists():
                 run_proofread(video_id, src, d / "frames", duration, kws)
             elif need_ocr:
@@ -117,17 +130,15 @@ def process_video(video_id: str):
             shutil.rmtree(d, ignore_errors=True)
             return
         src = source_file(video_id)
-        if source_type == "drive" and not src.exists():
-            _update(video_id, stage="downloading", progress=5)
-            d.mkdir(parents=True, exist_ok=True)
-            media.download_drive(media.parse_drive_url(source_url), src, s.max_upload_mb * 1024 * 1024)
+        if source_type in ("drive", "social") and not src.exists():
+            _fetch_source(video_id, source_type, source_url, src)
         if not src.exists():
             raise media.MediaError("ไฟล์ชั่วคราวหายไป (เซิร์ฟเวอร์ถูกรีสตาร์ท) กรุณาอัปโหลดใหม่", retryable=False)
 
         _update(video_id, stage="extracting", progress=15)
         chunks = media.extract_and_split(src, d / "chunks", s.chunk_seconds)
         total = sum(c["duration"] for c in chunks)
-        extra = {"file_hash": media.sha256_file(src)} if source_type == "drive" else {}
+        extra = {"file_hash": media.sha256_file(src)} if source_type in ("drive", "social") else {}
         _update(video_id, duration_sec=total, **extra)
 
         prompt = ", ".join(kws)

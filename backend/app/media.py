@@ -117,3 +117,77 @@ def download_drive(file_id: str, dest: Path, max_bytes: int) -> None:
         raise MediaError("เชื่อมต่อ Google Drive ไม่สำเร็จ กรุณาลองใหม่", retryable=True)
     if size == 0:
         raise MediaError("ดาวน์โหลดได้ไฟล์ว่าง ตรวจสอบสิทธิ์การแชร์ของลิงก์")
+
+
+# ---------- ลิงก์โซเชียล (YouTube / TikTok / Instagram / Facebook) ผ่าน yt-dlp ----------
+SOCIAL_HOSTS = {
+    "youtube.com": "YouTube", "youtu.be": "YouTube",
+    "tiktok.com": "TikTok",
+    "instagram.com": "Instagram",
+    "facebook.com": "Facebook", "fb.watch": "Facebook", "fb.com": "Facebook",
+}
+
+
+def social_platform(url: str) -> str:
+    """คืนชื่อแพลตฟอร์ม ถ้าไม่ใช่ลิงก์ที่รองรับให้แจ้ง error"""
+    u = urlparse((url or "").strip())
+    host = (u.hostname or "").lower()
+    if u.scheme in ("http", "https"):
+        for h, name in SOCIAL_HOSTS.items():
+            if host == h or host.endswith("." + h):
+                return name
+    raise MediaError("รองรับลิงก์จาก YouTube, TikTok, Instagram และ Facebook เท่านั้น")
+
+
+def _social_error(platform: str, msg: str) -> MediaError:
+    m = msg.lower()
+    tail = " กรุณาดาวน์โหลดคลิปแล้วอัปโหลดจากเครื่อง หรือขอไฟล์/ลิงก์ Google Drive จาก KOL"
+    if any(k in m for k in ("sign in", "log in", "login", "not a bot", "cookies", "authentication", "rate-limit", "429")):
+        return MediaError(f"{platform} ไม่อนุญาตให้เซิร์ฟเวอร์ดึงคลิปนี้อัตโนมัติ (ต้องล็อกอิน/ถูกบล็อก)." + tail)
+    if any(k in m for k in ("private", "unavailable", "removed", "not available", "does not exist", "404")):
+        return MediaError(f"เข้าถึงคลิปบน {platform} ไม่ได้ คลิปอาจเป็นส่วนตัว ถูกลบ หรือจำกัดภูมิภาค." + tail)
+    if "unsupported url" in m:
+        return MediaError(f"ลิงก์นี้ไม่ใช่ลิงก์คลิปวิดีโอของ {platform} ที่ระบบรู้จัก (เช่น ลิงก์โปรไฟล์หรือเพลย์ลิสต์)")
+    return MediaError(f"ดึงคลิปจาก {platform} ไม่สำเร็จ." + tail)
+
+
+def download_social(url: str, dest: Path, max_bytes: int) -> None:
+    """ดาวน์โหลดคลิปสาธารณะด้วย yt-dlp (ไม่ล็อกอินบัญชีใด ๆ)
+    บางแพลตฟอร์มบล็อกเซิร์ฟเวอร์คลาวด์ จึงต้องแจ้งผู้ใช้ให้อัปโหลดเองเมื่อดึงไม่ได้"""
+    import logging
+
+    import yt_dlp
+
+    log = logging.getLogger("media")
+    platform = social_platform(url)
+    base = dest.with_name("social")
+    opts = {
+        "outtmpl": str(base) + ".%(ext)s",
+        # ไม่เกิน 720p พอสำหรับถอดเสียงและอ่านข้อความ ประหยัดเวลา/พื้นที่
+        "format": "bv*[height<=720]+ba/b[height<=720]/bv*+ba/b",
+        "merge_output_format": "mp4",
+        "max_filesize": max_bytes,
+        "noplaylist": True,
+        "quiet": True,
+        "no_warnings": True,
+        "socket_timeout": 30,
+        "retries": 2,
+        "cachedir": False,
+        "noprogress": True,
+    }
+    try:
+        with yt_dlp.YoutubeDL(opts) as ydl:
+            ydl.extract_info(url.strip(), download=True)
+    except Exception as e:  # yt_dlp.utils.DownloadError และอื่น ๆ
+        log.warning("yt-dlp failed for %s: %s", platform, str(e)[:500])
+        raise _social_error(platform, str(e))
+    files = [f for f in dest.parent.glob("social.*") if not f.name.endswith((".part", ".ytdl"))]
+    if not files:
+        raise MediaError(f"ไฟล์จาก {platform} ใหญ่เกินกำหนด ({max_bytes // 1024 // 1024} MB) หรือดาวน์โหลดไม่สำเร็จ")
+    best = max(files, key=lambda f: f.stat().st_size)
+    if best.stat().st_size > max_bytes:
+        raise MediaError(f"ไฟล์ใหญ่เกินกำหนด ({max_bytes // 1024 // 1024} MB)")
+    best.replace(dest)
+    for f in files:
+        if f != best:
+            f.unlink(missing_ok=True)

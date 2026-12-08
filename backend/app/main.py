@@ -365,6 +365,26 @@ def add_drive(body: DriveIn, user: str = Depends(current_user)):
         return summary(v)
 
 
+class LinkIn(DriveIn):
+    drive_url: str = ""
+    url: str
+
+
+@app.post("/api/videos/link")
+def add_social_link(body: LinkIn, user: str = Depends(current_user)):
+    """ลิงก์คลิปจาก YouTube / TikTok / Instagram / Facebook (ดึงด้วย yt-dlp ในคิว)"""
+    try:
+        media.social_platform(body.url)
+    except media.MediaError as e:
+        raise HTTPException(400, e.message)
+    v = new_video(user, body.kol_name, body.campaign_name, body.clip_title, body.review_date, body.language,
+                  body.keywords, body.rules, proofread=body.proofread, source_type="social", source_url=body.url.strip())
+    with get_session() as db:
+        db.add(v)
+        db.commit()
+        return summary(v)
+
+
 @app.get("/api/videos")
 def list_videos(q: str = "", status: str = "", limit: int = Query(50, ge=1, le=200), offset: int = Query(0, ge=0),
                 user: str = Depends(current_user)):
