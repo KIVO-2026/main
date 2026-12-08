@@ -53,7 +53,8 @@ def extract_frames(src: Path, out_dir: Path, duration: float, interval: float, m
     step = max(interval, (duration or 0) / max(1, max_frames))
     out_dir.mkdir(parents=True, exist_ok=True)
     r = subprocess.run(
-        ["ffmpeg", "-y", "-v", "error", "-i", str(src), "-an", "-vf", f"fps=1/{step:.3f},scale='min(1280,iw)':-2",
+        # ไม่ย่อภาพเกิน 1920 — ภาษาไทยมีสระ/วรรณยุกต์ตัวเล็ก ย่อมากแล้ว OCR อ่านเพี้ยน
+        ["ffmpeg", "-y", "-v", "error", "-i", str(src), "-an", "-vf", f"fps=1/{step:.3f},scale='min(1920,iw)':-2",
          "-q:v", "3", str(out_dir / "f_%05d.jpg")],
         capture_output=True, text=True, timeout=3600,
     )
@@ -84,8 +85,9 @@ def changed_frames(frames: list[dict], threshold: float = 1.2) -> list[dict]:
 
 
 # ---------- 3: OCR ----------
-def parse_tsv(tsv: str, min_conf: float = 35) -> tuple[str, float]:
-    """แปลงผล TSV ของ Tesseract เป็นข้อความทีละบรรทัด + ค่าความมั่นใจเฉลี่ย"""
+def parse_tsv(tsv: str, min_conf: float = 55, min_word_conf: float = 40) -> tuple[str, float]:
+    """แปลงผล TSV ของ Tesseract เป็นข้อความทีละบรรทัด + ค่าความมั่นใจเฉลี่ย
+    ตัดคำที่ความมั่นใจต่ำมาก (มักเป็นลวดลาย/ขอบภาพที่ OCR เดาเป็นตัวอักษร) และบรรทัดที่เฉลี่ยต่ำ"""
     lines: dict[tuple, list] = {}
     for row in tsv.splitlines()[1:]:
         c = row.split("\t")
@@ -96,7 +98,7 @@ def parse_tsv(tsv: str, min_conf: float = 35) -> tuple[str, float]:
             conf = float(c[10])
         except ValueError:
             continue
-        if not word or conf < 0:
+        if not word or conf < min_word_conf:
             continue
         key = (int(c[2]), int(c[3]), int(c[4]))
         lines.setdefault(key, []).append((int(c[6]), int(c[8]), int(c[9]), word, conf))
@@ -113,16 +115,34 @@ def parse_tsv(tsv: str, min_conf: float = 35) -> tuple[str, float]:
                 text += " " if gap > 0.35 * max(height, ph, 1) else ""
             text += word
         letters = len(WORDY.findall(text))
-        if mean < min_conf or letters < 2 or letters < 0.5 * len(text.replace(" ", "")):
+        if mean < min_conf or letters < 3 or letters < 0.6 * len(text.replace(" ", "")):
             continue  # น่าจะเป็นลวดลาย/สัญลักษณ์ ไม่ใช่ข้อความ
         out.append(text)
         confs.append(mean)
     return "\n".join(out), (sum(confs) / len(confs) if confs else 0.0)
 
 
+def prepare_image(path: Path) -> Path:
+    """เตรียมภาพให้ OCR อ่านง่ายขึ้น: ขาวดำ + ยืดคอนทราสต์ + เน้นขอบตัวอักษร
+    ภาพแนวตั้ง/เล็ก (ด้านยาว < 1600) ขยาย 1.5 เท่า ให้สระและวรรณยุกต์ไทยใหญ่พอ"""
+    from PIL import ImageFilter, ImageOps
+    out = path.with_name(path.stem + "_p.png")
+    with Image.open(path) as im:
+        g = ImageOps.autocontrast(im.convert("L"), cutoff=1)
+        if max(g.size) < 1600:
+            g = g.resize((int(g.width * 1.5), int(g.height * 1.5)), Image.LANCZOS)
+        g.filter(ImageFilter.SHARPEN).save(out)
+    return out
+
+
 def ocr_image(path: Path) -> tuple[str, float]:
-    r = subprocess.run(["tesseract", str(path), "stdout", "-l", "tha+eng", "--psm", "11", "tsv"],
-                       capture_output=True, text=True, timeout=120)
+    try:
+        src = prepare_image(path)
+    except Exception:
+        log.exception("prepare_image failed, ใช้ภาพเดิม")
+        src = path
+    r = subprocess.run(["tesseract", str(src), "stdout", "-l", "tha+eng", "--psm", "11", "tsv"],
+                       capture_output=True, text=True, timeout=180)
     if r.returncode != 0:
         log.warning("tesseract failed: %s", r.stderr[-200:])
         return "", 0.0
