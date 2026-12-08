@@ -7,5 +7,5 @@
  * (ค่าลับทั้งหมดอยู่ใน Environment ของ Backend เท่านั้น)
  */
 window.KVC_CONFIG = {
-  API_BASE: ""
+  API_BASE: "https://kivo-api-fn6a.onrender.com"
 };
