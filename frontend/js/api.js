@@ -120,6 +120,7 @@ const API = {
   list: (p = {}) => api("/api/videos?" + new URLSearchParams(p)),
   get: id => api(`/api/videos/${encodeURIComponent(id)}`),
   addDrive: body => api("/api/videos/drive", { method: "POST", json: body }),
+  addLink: body => api("/api/videos/link", { method: "POST", json: body }),
   config: (id, body) => api(`/api/videos/${encodeURIComponent(id)}/config`, { method: "PUT", json: body }),
   retry: id => api(`/api/videos/${encodeURIComponent(id)}/retry`, { method: "POST" }),
   del: id => api(`/api/videos/${encodeURIComponent(id)}`, { method: "DELETE" }),

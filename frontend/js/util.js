@@ -42,7 +42,7 @@ const STATUS = {
   queued: ["รอคิว", "b-gray"], processing: ["กำลังประมวลผล", "b-blue"], done: ["ตรวจเสร็จ", "b-ok"], failed: ["ล้มเหลว", "b-err"],
 };
 const STAGE = {
-  queued: "รอคิว", starting: "เริ่มประมวลผล", downloading: "ดาวน์โหลดจาก Google Drive", extracting: "แยกเสียงจากวิดีโอ",
+  queued: "รอคิว", starting: "เริ่มประมวลผล", downloading: "ดาวน์โหลดวิดีโอจากลิงก์", extracting: "แยกเสียงจากวิดีโอ",
   transcribing: "ถอดเสียงเป็นข้อความ", analyzing: "วิเคราะห์ Keyword และเงื่อนไข", done: "เสร็จสิ้น", failed: "ล้มเหลว",
 };
 const KW_ST = { found: ["พบ", "b-ok"], similar_only: ["พบแบบใกล้เคียง", "b-warn"], not_found: ["ไม่พบ", "b-err"] };
@@ -136,6 +136,40 @@ function parseDriveUrl(url) {
   const q = u.searchParams.get("id");
   if (q && /^[A-Za-z0-9_-]{10,}$/.test(q)) return { id: q };
   return { error: "อ่านรหัสไฟล์จากลิงก์ไม่ได้ กรุณาใช้ลิงก์แบบ drive.google.com/file/d/…" };
+}
+
+/* ลิงก์โซเชียลที่รองรับ (ตรงกับ SOCIAL_HOSTS ใน backend/app/media.py) */
+const SOCIAL_HOSTS = {
+  "youtube.com": "YouTube", "youtu.be": "YouTube", "tiktok.com": "TikTok", "instagram.com": "Instagram",
+  "facebook.com": "Facebook", "fb.watch": "Facebook", "fb.com": "Facebook",
+};
+function socialPlatform(url) {
+  let u;
+  try { u = new URL(String(url).trim()); } catch { return ""; }
+  if (!["http:", "https:"].includes(u.protocol)) return "";
+  const host = u.hostname.toLowerCase();
+  for (const [h, name] of Object.entries(SOCIAL_HOSTS)) if (host === h || host.endsWith("." + h)) return name;
+  return "";
+}
+
+/* ตรวจลิงก์ที่วาง: Google Drive หรือโซเชียล → {kind, name, error} */
+function parseLink(url) {
+  let u;
+  try { u = new URL(String(url).trim()); } catch { return { error: "รูปแบบลิงก์ไม่ถูกต้อง" }; }
+  if (["drive.google.com", "docs.google.com"].includes(u.hostname)) {
+    const d = parseDriveUrl(url);
+    return d.error ? { kind: "drive", name: "Google Drive", error: d.error } : { kind: "drive", name: "Google Drive" };
+  }
+  const p = socialPlatform(url);
+  if (p) return { kind: "social", name: p };
+  return { error: "รองรับลิงก์ Google Drive, YouTube, TikTok, Instagram และ Facebook" };
+}
+
+/* ชื่อแหล่งที่มาของคลิปสำหรับแสดงผล */
+function sourceName(v) {
+  if (v.source_type === "drive") return "Google Drive";
+  if (v.source_type === "social") return socialPlatform(v.source_url) || "ลิงก์โซเชียล";
+  return "อัปโหลด";
 }
 
 /* ดาวน์โหลด Blob เป็นไฟล์ */

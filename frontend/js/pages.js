@@ -81,7 +81,7 @@ function videoTable(rows, selectable) {
     ${rows.map(v => `<tr class="click" data-id="${v.id}">
       ${selectable ? `<td><input type="checkbox" data-sel="${v.id}" aria-label="เลือกคลิป"></td>` : ""}
       <td><b>${esc(v.kol_name || "—")}</b></td>
-      <td>${esc(v.clip_title || v.original_filename || "—")}<br><small>${v.source_type === "drive" ? "Google Drive" : "อัปโหลด"}${v.duration_sec ? " · " + fmtTs(v.duration_sec) : ""}</small></td>
+      <td>${esc(v.clip_title || v.original_filename || "—")}<br><small>${esc(sourceName(v))}${v.duration_sec ? " · " + fmtTs(v.duration_sec) : ""}</small></td>
       <td>${esc(v.campaign_name || "—")}</td>
       <td class="mono">${fmtDate(v.review_date)}</td>
       <td>${statusBadge(v)}</td>
@@ -118,7 +118,7 @@ function bindVideoTable(wrap, onChange) {
 function pageAdd(view) {
   view.innerHTML = `<div class="stack">
     <div class="card"><div class="bd">
-      <div class="tabs" role="tablist"><button class="on" data-tab="up">อัปโหลดวิดีโอ</button><button data-tab="drive">Google Drive</button></div>
+      <div class="tabs" role="tablist"><button class="on" data-tab="up">อัปโหลดวิดีโอ</button><button data-tab="drive">วางลิงก์ (Drive / โซเชียล)</button></div>
       <div data-pane="up">
         <div class="drop" id="drop" tabindex="0" role="button" aria-label="เลือกไฟล์วิดีโอ">
           <b>ลากไฟล์วิดีโอมาวางที่นี่ หรือคลิกเพื่อเลือกไฟล์</b>
@@ -130,8 +130,10 @@ function pageAdd(view) {
           เก็บสำเนาวิดีโอไว้ในเบราว์เซอร์เครื่องนี้ เพื่อเปิดเล่นคู่กับ Transcript ภายหลัง (เซิร์ฟเวอร์จะลบไฟล์ทิ้งหลังถอดเสียงเสร็จ)</label>
       </div>
       <div data-pane="drive" hidden>
-        <div class="note" style="margin-bottom:12px">ระบบดาวน์โหลดได้เฉพาะไฟล์ที่แชร์แบบ <b>"ทุกคนที่มีลิงก์"</b> เท่านั้น
-          ถ้าไฟล์เป็นส่วนตัว ระบบจะแจ้งว่าเข้าถึงไม่ได้ ให้ปรับสิทธิ์การแชร์ หรือดาวน์โหลดแล้วอัปโหลดจากเครื่องแทน</div>
+        <div class="note" style="margin-bottom:12px">รองรับลิงก์ <b>Google Drive</b> (แชร์แบบ "ทุกคนที่มีลิงก์") และคลิปสาธารณะจาก
+          <b>YouTube · TikTok · Instagram · Facebook</b><br>
+          <span class="hint">ลิงก์โซเชียลเป็นแบบ "ลองดึงให้": บางแพลตฟอร์มไม่อนุญาตให้เซิร์ฟเวอร์ดึงอัตโนมัติ (โดยเฉพาะ IG/Facebook)
+          ถ้าดึงไม่ได้ ระบบจะแจ้งในรายการคลิป ให้ดาวน์โหลดแล้วอัปโหลดจากเครื่องแทน</span></div>
         <div class="flist" id="dlist"></div>
         <button class="btn sm" id="addDrive" style="margin-top:10px">＋ เพิ่มลิงก์</button>
       </div>
@@ -217,7 +219,8 @@ function pageAdd(view) {
   /* --- Google Drive --- */
   function renderDrive() {
     $("#dlist").innerHTML = drives.map((d, i) => `<div class="fitem" data-i="${i}" style="grid-template-columns:2fr 1fr 1fr auto">
-      <label class="f">ลิงก์ Google Drive<input type="url" data-k="url" value="${esc(d.url)}" placeholder="https://drive.google.com/file/d/…" ${d.state === "done" ? "disabled" : ""}>
+      <label class="f">ลิงก์วิดีโอ <span data-src class="muted" style="text-transform:none;letter-spacing:0">${esc(d.url.trim() ? parseLink(d.url).name || "" : "")}</span>
+        <input type="url" data-k="url" value="${esc(d.url)}" placeholder="วางลิงก์ Drive, YouTube, TikTok, IG หรือ Facebook" ${d.state === "done" ? "disabled" : ""}>
         <span class="err-t" data-err>${esc(d.err || "")}</span></label>
       <label class="f">ชื่อ KOL<input type="text" data-k="kol" value="${esc(d.kol)}" maxlength="200" ${d.state === "done" ? "disabled" : ""}></label>
       <label class="f">ชื่อคลิป<input type="text" data-k="title" value="${esc(d.title)}" maxlength="300" ${d.state === "done" ? "disabled" : ""}></label>
@@ -230,8 +233,11 @@ function pageAdd(view) {
     const d = drives[+e.target.closest("[data-i]").dataset.i];
     d[k] = e.target.value;
     if (k === "url") {
-      d.err = d.url.trim() ? parseDriveUrl(d.url).error || "" : "";
-      e.target.closest("label").querySelector("[data-err]").textContent = d.err;
+      const L = d.url.trim() ? parseLink(d.url) : {};
+      d.err = L.error || "";
+      const lab = e.target.closest("label");
+      lab.querySelector("[data-err]").textContent = d.err;
+      lab.querySelector("[data-src]").textContent = L.name || "";
       sum();
     }
   });
@@ -269,21 +275,23 @@ function pageAdd(view) {
       if (ok) { toast(`ส่งเข้าคิวแล้ว ${ok} คลิป`, "ok"); refreshBusy(); }
     } else {
       const todo = drives.filter(d => d.url.trim() && d.state !== "done");
-      if (!todo.length) return toast("กรุณาวางลิงก์ Google Drive อย่างน้อย 1 ลิงก์", "err");
-      for (const d of todo) d.err = parseDriveUrl(d.url).error || "";
+      if (!todo.length) return toast("กรุณาวางลิงก์วิดีโออย่างน้อย 1 ลิงก์", "err");
+      for (const d of todo) d.err = parseLink(d.url).error || "";
       if (todo.some(d => d.err)) { renderDrive(); return toast("มีลิงก์ที่ไม่ถูกต้อง", "err"); }
       if (todo.some(d => !d.kol.trim())) return toast("กรุณากรอกชื่อ KOL ให้ครบทุกลิงก์", "err");
       btn.disabled = true;
       let ok = 0;
       for (const d of todo) {
         try {
-          const r = await API.addDrive({ ...common, drive_url: d.url.trim(), kol_name: d.kol.trim(), clip_title: d.title.trim(), keywords, rules });
+          const base = { ...common, kol_name: d.kol.trim(), clip_title: d.title.trim(), keywords, rules };
+          const r = parseLink(d.url).kind === "drive" ? await API.addDrive({ ...base, drive_url: d.url.trim() })
+            : await API.addLink({ ...base, url: d.url.trim() });
           d.state = "done"; d.id = r.id; ok++;
         } catch (e) { d.err = e.message; }
       }
       renderDrive();
       btn.disabled = false;
-      if (ok) { toast(`ส่งเข้าคิวแล้ว ${ok} คลิป ระบบจะดาวน์โหลดจาก Drive ให้`, "ok"); refreshBusy(); }
+      if (ok) { toast(`ส่งเข้าคิวแล้ว ${ok} คลิป ระบบจะดาวน์โหลดจากลิงก์ให้`, "ok"); refreshBusy(); }
     }
   };
 }

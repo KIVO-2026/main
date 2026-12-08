@@ -18,7 +18,7 @@ function headHtml(v) {
   return `<div class="dhead"><div class="grow"><div class="row"><h2>${esc(v.clip_title || v.original_filename || "ไม่มีชื่อคลิป")}</h2>${statusBadge(v)}
       ${v.compliance_overall ? badge(CP_ST, v.compliance_overall) : ""}</div>
     <div class="meta"><span>KOL: <b>${esc(v.kol_name || "—")}</b></span><span>แคมเปญ: ${esc(v.campaign_name || "—")}</span>
-      <span>วันที่ตรวจ: ${fmtDate(v.review_date)}</span><span>ที่มา: ${v.source_type === "drive" ? `<a href="${esc(v.source_url)}" target="_blank" rel="noopener">Google Drive</a>` : esc(v.original_filename || "อัปโหลด")}</span>
+      <span>วันที่ตรวจ: ${fmtDate(v.review_date)}</span><span>ที่มา: ${v.source_url ? `<a href="${esc(v.source_url)}" target="_blank" rel="noopener">${esc(sourceName(v))}</a>` : esc(v.original_filename || "อัปโหลด")}</span>
       ${v.duration_sec ? `<span>ความยาว: ${fmtTs(v.duration_sec)}</span>` : ""}
       ${v.detected_language ? `<span>ภาษาที่ตรวจพบ: ${esc(v.detected_language)}</span>` : ""}</div></div>
     <div class="row">
@@ -51,7 +51,7 @@ function bindHead(view, v) {
 
 function renderPending(view, v) {
   DV = { id: v.id, v };
-  const steps = STEPS.filter(s => s !== "downloading" || v.source_type === "drive").filter(s => (s !== "ocr" && s !== "proofreading") || v.proofread);
+  const steps = STEPS.filter(s => s !== "downloading" || v.source_type === "drive" || v.source_type === "social").filter(s => (s !== "ocr" && s !== "proofreading") || v.proofread);
   const cur = steps.indexOf(v.stage === "starting" ? "queued" : v.stage);
   view.innerHTML = `<div class="stack"><a href="#/videos" class="hint">← กลับไปหน้าตรวจสอบวิดีโอ</a>${headHtml(v)}
     <div class="card"><div class="bd">
@@ -198,7 +198,7 @@ async function setupPlayer(v) {
   vbox.innerHTML = `<div class="ph"><div style="font-size:15px;color:#fff;margin-bottom:6px">ยังไม่มีวิดีโอสำหรับเล่นในเครื่องนี้</div>
     เซิร์ฟเวอร์ลบไฟล์วิดีโอทิ้งหลังถอดเสียงเสร็จเพื่อความปลอดภัย<br>เลือกไฟล์เดียวกันจากเครื่องเพื่อเปิดเล่นคู่กับ Transcript
     <div style="margin-top:12px"><button class="btn sm" id="pick">เลือกไฟล์วิดีโอ</button></div>
-    ${v.source_type === "drive" ? `<div style="margin-top:8px"><a href="${esc(v.source_url)}" target="_blank" rel="noopener" style="color:#9fc1ff">เปิดใน Google Drive</a></div>` : ""}</div>
+    ${v.source_url ? `<div style="margin-top:8px"><a href="${esc(v.source_url)}" target="_blank" rel="noopener" style="color:#9fc1ff">เปิดใน ${esc(sourceName(v))}</a></div>` : ""}</div>
     <input type="file" id="pickIn" accept="video/*,.mp4,.mov,.webm" hidden>`;
   src.textContent = "ไฟล์ที่เลือกจะเปิดในเบราว์เซอร์นี้เท่านั้น ไม่ถูกอัปโหลดซ้ำ";
   $("#pick").onclick = () => $("#pickIn").click();
