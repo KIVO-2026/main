@@ -183,13 +183,29 @@ def recover_on_startup():
 
 
 async def worker_loop(stop: asyncio.Event):
-    recover_on_startup()
+    """วนหยิบงานจากคิว — error ใด ๆ ต้องไม่ทำให้ตัววนหยุด (ไม่งั้นคลิปจะค้าง "รอคิว" ตลอดไป)"""
+    log.info("worker started")
+    try:
+        await asyncio.to_thread(recover_on_startup)
+    except Exception:
+        log.exception("recover_on_startup failed")
     while not stop.is_set():
-        vid = await asyncio.to_thread(claim_next)
-        if vid:
-            await asyncio.to_thread(process_video, vid)
-        else:
-            try:
-                await asyncio.wait_for(stop.wait(), timeout=2)
-            except asyncio.TimeoutError:
-                pass
+        vid = None
+        try:
+            vid = await asyncio.to_thread(claim_next)
+            if vid:
+                log.info("processing video %s", vid)
+                await asyncio.to_thread(process_video, vid)
+                continue
+        except Exception:
+            log.exception("worker loop error (video %s)", vid)
+            if vid:
+                try:
+                    await asyncio.to_thread(_update, vid, status="failed", stage="failed",
+                                            error_message="เกิดข้อผิดพลาดที่ไม่คาดคิดระหว่างประมวลผล")
+                except Exception:
+                    log.exception("could not mark video failed")
+        try:
+            await asyncio.wait_for(stop.wait(), timeout=2)
+        except asyncio.TimeoutError:
+            pass
