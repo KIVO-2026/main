@@ -9,4 +9,4 @@ rapidfuzz>=3.9
 openpyxl>=3.1
 pytest>=8.0
 pillow>=10.4
-yt-dlp>=2025.1.1
+yt-dlp[default]>=2025.11.12
